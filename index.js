@@ -13,7 +13,18 @@ const {
   TextInputStyle
 } = require('discord.js');
 
+const sqlite3 = require('sqlite3').verbose();
+
 require('dotenv').config();
+
+const db = new sqlite3.Database('./database.sqlite');
+
+// CREATE TABLE
+db.run(`
+CREATE TABLE IF NOT EXISTS tickets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT
+)
+`);
 
 const client = new Client({
   intents: [
@@ -81,53 +92,47 @@ client.on('messageCreate', async message => {
 // INTERACTIONS
 client.on('interactionCreate', async interaction => {
 
-  // DROPDOWN
+  // SELECT MENU
   if (interaction.isStringSelectMenu()) {
 
     if (interaction.customId === 'exchange_select') {
 
       const exchangeType = interaction.values[0];
 
-      // CREATE MODAL
       const modal = new ModalBuilder()
         .setCustomId(`exchange_modal_${exchangeType}`)
         .setTitle('Exchange Details');
 
-      // AMOUNT
       const amountInput = new TextInputBuilder()
         .setCustomId('amount')
         .setLabel('Enter Amount')
         .setStyle(TextInputStyle.Short)
         .setRequired(true);
 
-      // COIN
       const coinInput = new TextInputBuilder()
         .setCustomId('coin')
-        .setLabel('Enter Coin (LTC, USDT etc)')
+        .setLabel('Enter Coin')
         .setStyle(TextInputStyle.Short)
         .setRequired(true);
 
-      // WALLET
       const walletInput = new TextInputBuilder()
         .setCustomId('wallet')
-        .setLabel('Enter Wallet Address')
+        .setLabel('Wallet Address')
         .setStyle(TextInputStyle.Paragraph)
         .setRequired(true);
 
-      // PAYMENT METHOD
       const paymentInput = new TextInputBuilder()
         .setCustomId('payment')
         .setLabel('Payment Method')
         .setStyle(TextInputStyle.Short)
         .setRequired(true);
 
-      // ROWS
-      const row1 = new ActionRowBuilder().addComponents(amountInput);
-      const row2 = new ActionRowBuilder().addComponents(coinInput);
-      const row3 = new ActionRowBuilder().addComponents(walletInput);
-      const row4 = new ActionRowBuilder().addComponents(paymentInput);
-
-      modal.addComponents(row1, row2, row3, row4);
+      modal.addComponents(
+        new ActionRowBuilder().addComponents(amountInput),
+        new ActionRowBuilder().addComponents(coinInput),
+        new ActionRowBuilder().addComponents(walletInput),
+        new ActionRowBuilder().addComponents(paymentInput)
+      );
 
       await interaction.showModal(modal);
 
@@ -147,35 +152,45 @@ client.on('interactionCreate', async interaction => {
       const wallet = interaction.fields.getTextInputValue('wallet');
       const payment = interaction.fields.getTextInputValue('payment');
 
-      // CREATE CHANNEL
-      const channel = await interaction.guild.channels.create({
-        name: `exchange-${interaction.user.username}`,
-        type: ChannelType.GuildText,
+      // CREATE TICKET ID
+      db.run(`INSERT INTO tickets DEFAULT VALUES`, function(err) {
 
-        permissionOverwrites: [
+        if (err) return console.log(err);
 
-          {
-            id: interaction.guild.id,
-            deny: [PermissionsBitField.Flags.ViewChannel]
-          },
+        const ticketId = String(this.lastID).padStart(4, '0');
 
-          {
-            id: interaction.user.id,
-            allow: [
-              PermissionsBitField.Flags.ViewChannel,
-              PermissionsBitField.Flags.SendMessages
-            ]
-          }
+        // CREATE CHANNEL
+        interaction.guild.channels.create({
+          name: `exchange-${ticketId}`,
+          type: ChannelType.GuildText,
 
-        ]
+          permissionOverwrites: [
 
-      });
+            {
+              id: interaction.guild.id,
+              deny: [PermissionsBitField.Flags.ViewChannel]
+            },
 
-      // EMBED
-      const embed = new EmbedBuilder()
-        .setTitle('⚡ Exchange Ticket')
-        .setDescription(
-`👤 Client: ${interaction.user}
+            {
+              id: interaction.user.id,
+              allow: [
+                PermissionsBitField.Flags.ViewChannel,
+                PermissionsBitField.Flags.SendMessages
+              ]
+            }
+
+          ]
+
+        }).then(async channel => {
+
+          const embed = new EmbedBuilder()
+            .setTitle('⚡ Exchange Ticket')
+            .setDescription(
+`🆔 Ticket ID:
+${ticketId}
+
+👤 Client:
+${interaction.user}
 
 💱 Exchange Type:
 ${exchangeType.replaceAll('_', ' ')}
@@ -194,32 +209,35 @@ ${wallet}
 
 🕒 Status:
 Waiting for exchanger...`
-        )
-        .setColor('Green');
+            )
+            .setColor('Green');
 
-      // BUTTONS
-      const buttons = new ActionRowBuilder().addComponents(
+          const buttons = new ActionRowBuilder().addComponents(
 
-        new ButtonBuilder()
-          .setCustomId('claim_ticket')
-          .setLabel('Claim')
-          .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+              .setCustomId('claim_ticket')
+              .setLabel('Claim')
+              .setStyle(ButtonStyle.Success),
 
-        new ButtonBuilder()
-          .setCustomId('close_ticket')
-          .setLabel('Close')
-          .setStyle(ButtonStyle.Danger)
+            new ButtonBuilder()
+              .setCustomId('close_ticket')
+              .setLabel('Close')
+              .setStyle(ButtonStyle.Danger)
 
-      );
+          );
 
-      await channel.send({
-        embeds: [embed],
-        components: [buttons]
-      });
+          await channel.send({
+            embeds: [embed],
+            components: [buttons]
+          });
 
-      await interaction.reply({
-        content: `✅ Exchange ticket created: ${channel}`,
-        ephemeral: true
+          await interaction.reply({
+            content: `✅ Ticket created: ${channel}`,
+            ephemeral: true
+          });
+
+        });
+
       });
 
     }
